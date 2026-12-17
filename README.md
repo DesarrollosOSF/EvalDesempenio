@@ -104,17 +104,19 @@ Al inicio de la evaluación y en el informe se muestra la escala:
 
 ### Cálculo del resultado
 
-- Cada pregunta se califica de **1 a la escala definida** (5 por defecto).
-- El porcentaje de cada pregunta es `puntaje / escala × 100`.
-- Se ponderan las preguntas según su **peso** y se excluyen las marcadas como **“No aplica”**.
+- Cada pregunta se califica de **1 a 100 puntos** y todas valen lo mismo (sin ponderación por peso).
+- En los formularios de evaluación cada pregunta muestra un **desplegable de grado de valoración** (Muy Deficiente, Deficiente, Aceptable, Satisfactorio o Excelente) y, al lado, un **campo numérico** para escribir la calificación. Los campos están sincronizados: al elegir un grado el número se limita a su rango (0–59, 60–69, 70–79, 80–89 y 90–100) y al escribir un número se selecciona automáticamente el grado que le corresponde.
+- El valor ingresado en cada pregunta es directamente su porcentaje; se excluyen las preguntas marcadas como **“No aplica”**.
+- El resultado final es el **promedio simple** de las preguntas aplicables calificadas por el jefe.
 - **Resultado final = 100 % evaluación del jefe / evaluador.** La autoevaluación se muestra únicamente como referencia y no se mezcla con la nota final. Las constantes `SELF_WEIGHT` (0.0) y `BOSS_WEIGHT` (1.0) se conservan en `config/config.php` por compatibilidad.
+- Las instalaciones anteriores con escala 1-5 y pesos se convierten automáticamente al modelo 1-100 (`migrate_scores_to_100()`): las notas históricas se escalan proporcionalmente y todos los pesos quedan en 1.
 
 ### Informe individual, acciones e indicadores
 
 - El informe individual (`resultado.php`) y la exportación de detalle incluyen la tabla **Criterio V: Indicadores por área**, las **acciones para mejorar el desempeño** (del evaluado y del evaluador, con sus fechas) y los bloques de **firma** de la persona evaluada y del evaluador.
 - El botón **Imprimir / Guardar PDF** genera un documento A4 que contiene únicamente: datos del usuario, resultado final de la evaluación, indicadores por área, acciones de mejora del evaluado y del evaluador, y los campos de firma.
 - En la exportación de detalle a Excel, la calificación de cada pregunta se muestra como **porcentaje** (`Auto (%)` y `Jefe (%)`) para evitar que Excel interprete valores como `4 / 5` como fechas.
-- Las acciones de mejora del evaluado se pueden editar mientras la evaluación no esté `completado` y el ciclo no esté cerrado; las del evaluador se editan desde `evaluar.php` mientras la evaluación sea editable.
+- Las acciones de mejora del evaluado se editan en un modal independiente cuando la autoevaluación ya fue enviada (`estado = autoevaluado`) y el ciclo no está cerrado; las del evaluador se editan en un modal independiente cuando la evaluación ya fue finalizada (`estado = completado`) y el ciclo no está cerrado. Mientras el formulario está en edición la sección de acciones permanece oculta para no mezclar datos con la evaluación.
 - En instalaciones existentes, las tablas `improvement_actions` y `evaluation_indicators` se crean automáticamente al primer acceso (`ensure_schema_extensions()`) o al ejecutar `database/schema.sql`.
 
 ---

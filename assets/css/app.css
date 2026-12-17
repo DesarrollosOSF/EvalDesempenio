@@ -421,6 +421,10 @@ a { text-decoration: none; }
 .score-select-wrap { position: relative; }
 .score-select-wrap .form-select { font-weight: 600; padding-right: 2rem; }
 
+.score-grade-input { display: flex; flex-direction: column; gap: 6px; }
+.score-grade-input .js-grade { font-weight: 600; }
+.score-grade-input .js-score { text-align: center; font-weight: 700; }
+
 .question-row.eval-boss { grid-template-columns: minmax(0, 1fr) minmax(260px, 330px); }
 .question-row.eval-boss .observation-box { grid-column: auto; margin-top: 0; }
 .question-row.eval-boss .question-inputs { gap: 10px; }

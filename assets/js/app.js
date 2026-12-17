@@ -23,11 +23,19 @@
         var row = checkbox.closest('.question-row');
         if (!row) return;
         var scoreInputs = row.querySelectorAll('.js-score');
+        var gradeSelects = row.querySelectorAll('.js-grade');
         var observation = row.querySelectorAll('.js-observation');
 
         function sync() {
             var applies = checkbox.checked;
             row.classList.toggle('not-applicable', !applies);
+            gradeSelects.forEach(function (select) {
+                select.disabled = !applies;
+                if (!applies) {
+                    select.value = '';
+                    select.dispatchEvent(new Event('change'));
+                }
+            });
             scoreInputs.forEach(function (input) {
                 input.disabled = !applies;
                 if (!applies) {
@@ -43,6 +51,66 @@
 
         checkbox.addEventListener('change', sync);
         sync();
+    });
+
+    // Grado de valoración + número: ambos campos siempre visibles y sincronizados
+    document.querySelectorAll('[data-score-grade]').forEach(function (wrap) {
+        var grade = wrap.querySelector('.js-grade');
+        var input = wrap.querySelector('.js-score');
+        if (!grade || !input) return;
+
+        function setRangeFromGrade(clearOutOfRange) {
+            var option = grade.options[grade.selectedIndex];
+            var hasGrade = grade.value !== '' && option;
+            var min = hasGrade ? parseInt(option.getAttribute('data-min'), 10) : 0;
+            var max = hasGrade ? parseInt(option.getAttribute('data-max'), 10) : 100;
+            input.min = String(min);
+            input.max = String(max);
+            input.placeholder = min + ' – ' + max;
+            if (clearOutOfRange && input.value !== '') {
+                var value = parseInt(input.value, 10);
+                if (isNaN(value) || value < min || value > max) {
+                    input.value = '';
+                }
+            }
+        }
+
+        function syncGradeFromInput() {
+            var raw = input.value.trim();
+            if (raw === '' || isNaN(parseInt(raw, 10))) return;
+            var number = parseInt(raw, 10);
+            var options = Array.prototype.slice.call(grade.options);
+            for (var i = 0; i < options.length; i++) {
+                var option = options[i];
+                if (!option.value) continue;
+                var min = parseInt(option.getAttribute('data-min'), 10);
+                var max = parseInt(option.getAttribute('data-max'), 10);
+                if (number >= min && number <= max) {
+                    if (grade.value !== option.value) {
+                        grade.value = option.value;
+                        setRangeFromGrade(false);
+                    }
+                    return;
+                }
+            }
+        }
+
+        grade.addEventListener('change', function (event) {
+            setRangeFromGrade(true);
+            if (event && event.isTrusted) input.focus();
+        });
+        input.addEventListener('input', syncGradeFromInput);
+        input.addEventListener('blur', function () {
+            if (input.value === '') return;
+            var value = parseInt(input.value, 10);
+            if (isNaN(value)) { input.value = ''; return; }
+            if (value < 0) value = 0;
+            if (value > 100) value = 100;
+            input.value = String(value);
+            syncGradeFromInput();
+        });
+
+        setRangeFromGrade(false);
     });
 
     // Selectores de filtro con selección múltiple (áreas y personas)

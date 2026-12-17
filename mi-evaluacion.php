@@ -40,7 +40,7 @@ $canEdit = $evaluation
     && ($cycle['estado'] ?? '') !== 'cerrado';
 
 $actionsEditable = $evaluation
-    && $evaluation['estado'] !== 'completado'
+    && $evaluation['estado'] === 'autoevaluado'
     && ($cycle['estado'] ?? '') !== 'cerrado';
 
 // Guardar acciones para mejorar el desempeño (modal posterior al envío)
@@ -90,13 +90,15 @@ if (is_post() && $evaluation && $cycle) {
         $aplica = isset($postedApplica[$qid]) ? 1 : 0;
         $rawScore = $postedScores[$qid] ?? '';
         $score = null;
+        $displayScore = null;
 
         if ($aplica === 1) {
             $applicableCount++;
             if ($rawScore !== '' && is_numeric($rawScore)) {
                 $scoreInt = (int) $rawScore;
-                if ($scoreInt < 1 || $scoreInt > $max) {
-                    $errors[] = 'Uno de los puntajes está fuera de la escala permitida.';
+                $displayScore = $scoreInt;
+                if ($scoreInt < 0 || $scoreInt > $max) {
+                    $errors[] = 'Uno de los puntajes está fuera de la escala permitida (0 a ' . $max . ').';
                 } else {
                     $score = $scoreInt;
                     $answered++;
@@ -107,7 +109,7 @@ if (is_post() && $evaluation && $cycle) {
         $newAnswers[$qid] = [
             'question_id' => $qid,
             'aplica' => $aplica,
-            'self_score' => $score,
+            'self_score' => $score ?? $displayScore,
             'boss_score' => $answer['boss_score'],
             'observacion' => $answer['observacion'],
         ];
@@ -328,25 +330,23 @@ include __DIR__ . '/includes/layout/header.php';
                                 <span class="badge badge-soft bg-secondary js-na-badge d-none">No aplica</span>
                             <?php endif; ?>
                             <?php if (!$canEdit): ?>
-                                <span class="badge badge-soft bg-<?= score_color($selfScore !== null ? (float) $selfScore / $max * 100 : null) ?>">
-                                    Auto: <?= $selfScore !== null ? (float) $selfScore . '/' . $max : '—' ?>
+                                <span class="badge badge-soft bg-<?= score_color(score_percent($selfScore, $max)) ?>">
+                                    Auto: <?= $selfScore !== null ? number_format((float) score_percent($selfScore, $max), 0) . '%' : '—' ?>
                                 </span>
                                 <?php if ($a['boss_score'] !== null): ?>
-                                    <span class="badge badge-soft bg-primary">Jefe: <?= (float) $a['boss_score'] . '/' . $max ?></span>
+                                    <span class="badge badge-soft bg-primary">Jefe: <?= number_format((float) score_percent($a['boss_score'], $max), 0) . '%' ?></span>
                                 <?php endif; ?>
                             <?php endif; ?>
                         </div>
                     </div>
                     <div class="question-inputs">
                         <?php if ($canEdit): ?>
-                            <select name="self_score[<?= $qid ?>]" class="form-select form-select-sm js-score" aria-label="Autoevaluación">
-                                <?= question_scale_options($max, true, $selfScore) ?>
-                            </select>
+                            <?= score_input_html('self_score[' . $qid . ']', $max, $selfScore, 'Autoevaluación') ?>
                         <?php else: ?>
                             <div class="text-end">
                                 <span class="self-score-display<?= $selfScore === null ? ' empty' : '' ?>">
                                     <i class="bi bi-person"></i>
-                                    <?= $selfScore !== null ? (float) $selfScore . ' / ' . $max : 'Sin respuesta' ?>
+                                    <?= $selfScore !== null ? number_format((float) score_percent($selfScore, $max), 0) . '%' : 'Sin respuesta' ?>
                                 </span>
                             </div>
                         <?php endif; ?>
@@ -381,6 +381,7 @@ include __DIR__ . '/includes/layout/header.php';
 </form>
 <?php endif; ?>
 
+<?php if (!$canEdit): ?>
 <div class="panel mt-3" id="acciones-mejora">
     <div class="panel-head">
         <div>
@@ -418,6 +419,7 @@ include __DIR__ . '/includes/layout/header.php';
         <?php endif; ?>
     </div>
 </div>
+<?php endif; ?>
 
 <?php if ($actionsEditable): ?>
 <div class="modal fade" id="improvementActionsModal" tabindex="-1" aria-labelledby="improvementActionsModalLabel" aria-hidden="true">

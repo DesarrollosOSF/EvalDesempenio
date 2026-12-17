@@ -102,7 +102,7 @@ function seed_questionnaire(PDO $pdo, ?int $cycleId = null): int
     ];
 
     $stmtCat = $pdo->prepare("INSERT INTO categories (cycle_id, nombre, descripcion, orden, activo) VALUES (?, ?, ?, ?, 1)");
-    $stmtQ = $pdo->prepare("INSERT INTO questions (category_id, texto, ayuda, peso, escala_max, orden, activo) VALUES (?, ?, ?, 1.00, 5, ?, 1)");
+    $stmtQ = $pdo->prepare("INSERT INTO questions (category_id, texto, ayuda, peso, escala_max, orden, activo) VALUES (?, ?, ?, 1.00, 100, ?, 1)");
 
     $total = 0;
     foreach ($categories as $catIndex => $cat) {
@@ -324,7 +324,7 @@ function seed_demo(PDO $pdo, int $adminId): array
         $evalId = (int) $pdo->lastInsertId();
         $resumen['evaluaciones']++;
 
-        $baseScore = mt_rand(3, 5);
+        $baseScore = mt_rand(60, 95);
         $questionIndex = 0;
 
         foreach ($questions as $q) {
@@ -352,11 +352,11 @@ function seed_demo(PDO $pdo, int $adminId): array
             $obs = null;
 
             if ($aplica === 1 && $estado !== 'pendiente') {
-                $score = max(1, min(5, $baseScore + mt_rand(-1, 1)));
+                $score = max(1, min(100, $baseScore + mt_rand(-10, 10)));
                 $selfScore = $score;
 
                 if ($estado === 'completado') {
-                    $bossScore = max(1, min(5, $score + (mt_rand(1, 100) <= 35 ? -1 : 0) + (mt_rand(1, 100) <= 10 ? 1 : 0)));
+                    $bossScore = max(1, min(100, $score + (mt_rand(1, 100) <= 35 ? -10 : 0) + (mt_rand(1, 100) <= 10 ? 10 : 0)));
                     if (mt_rand(1, 100) <= 22) {
                         $obs = $observaciones[array_rand($observaciones)];
                     }

@@ -365,24 +365,47 @@ function pct(?float $value): string
     return $value === null ? '—' : number_format($value, 1) . '%';
 }
 
+/** Grados de valoración sobre la escala 0-100 (fuente única para etiquetas, colores y leyenda). */
+function score_grades(): array
+{
+    return [
+        'muy_deficiente' => ['label' => 'Muy Deficiente', 'min' => 0, 'max' => 59, 'desc' => 'No cumple ningún nivel mínimo', 'color' => 'danger'],
+        'deficiente' => ['label' => 'Deficiente', 'min' => 60, 'max' => 69, 'desc' => 'No cumple los niveles mínimos', 'color' => 'warning'],
+        'aceptable' => ['label' => 'Aceptable', 'min' => 70, 'max' => 79, 'desc' => 'Cumple, pero debe mejorar', 'color' => 'info'],
+        'satisfactorio' => ['label' => 'Satisfactorio', 'min' => 80, 'max' => 89, 'desc' => 'Cumple los niveles esperados', 'color' => 'primary'],
+        'excelente' => ['label' => 'Excelente', 'min' => 90, 'max' => 100, 'desc' => 'Excede los niveles esperados', 'color' => 'success'],
+    ];
+}
+
+/** Devuelve la clave del grado que corresponde a una calificación 0-100. */
+function grade_for_score($score): ?string
+{
+    if ($score === null || $score === '' || !is_numeric($score)) {
+        return null;
+    }
+    $value = (float) $score;
+    if ($value < 0) {
+        return null;
+    }
+    $grades = score_grades();
+    $found = 'excelente';
+    foreach ($grades as $key => $grade) {
+        if ($value <= $grade['max']) {
+            $found = $key;
+            break;
+        }
+    }
+    return $found;
+}
+
 function score_color(?float $value): string
 {
     if ($value === null) {
         return 'secondary';
     }
-    if ($value >= 90) {
-        return 'success';   // Excelente
-    }
-    if ($value >= 80) {
-        return 'primary';   // Satisfactorio
-    }
-    if ($value >= 70) {
-        return 'info';      // Aceptable
-    }
-    if ($value >= 60) {
-        return 'warning';   // Deficiente
-    }
-    return 'danger';        // Muy Deficiente
+    $key = grade_for_score($value);
+    $grades = score_grades();
+    return $key !== null && isset($grades[$key]) ? $grades[$key]['color'] : 'danger';
 }
 
 function score_label(?float $value): string
@@ -390,32 +413,24 @@ function score_label(?float $value): string
     if ($value === null) {
         return 'Sin calificar';
     }
-    if ($value >= 90) {
-        return 'Excelente';
-    }
-    if ($value >= 80) {
-        return 'Satisfactorio';
-    }
-    if ($value >= 70) {
-        return 'Aceptable';
-    }
-    if ($value >= 60) {
-        return 'Deficiente';
-    }
-    return 'Muy Deficiente';
+    $key = grade_for_score($value);
+    $grades = score_grades();
+    return $key !== null && isset($grades[$key]) ? $grades[$key]['label'] : 'Muy Deficiente';
 }
 
 /** Grados de valoración mostrados al inicio de cada evaluación. */
 function grading_scale_legend(): string
 {
-    $items = [
-        ['label' => 'Muy Deficiente', 'rango' => '0 – 59', 'desc' => 'No cumple ningún nivel mínimo', 'color' => 'danger'],
-        ['label' => 'Deficiente', 'rango' => '60 – 69', 'desc' => 'No cumple los niveles mínimos', 'color' => 'warning'],
-        ['label' => 'Aceptable', 'rango' => '70 – 79', 'desc' => 'Cumple, pero debe mejorar', 'color' => 'info'],
-        ['label' => 'Satisfactorio', 'rango' => '80 – 89', 'desc' => 'Cumple los niveles esperados', 'color' => 'primary'],
-        ['label' => 'Excelente', 'rango' => '90 – 100', 'desc' => 'Excede los niveles esperados', 'color' => 'success'],
-        ['label' => 'N.A.', 'rango' => 'No aplica', 'desc' => 'No aplica en el cargo o desconoce su comportamiento', 'color' => 'secondary'],
-    ];
+    $items = [];
+    foreach (score_grades() as $grade) {
+        $items[] = [
+            'label' => $grade['label'],
+            'rango' => $grade['min'] . ' – ' . $grade['max'],
+            'desc' => $grade['desc'],
+            'color' => $grade['color'],
+        ];
+    }
+    $items[] = ['label' => 'N.A.', 'rango' => 'No aplica', 'desc' => 'No aplica en el cargo o desconoce su comportamiento', 'color' => 'secondary'];
 
     $html = '<div class="grading-legend" role="note" aria-label="Grados de valoración">';
     $html .= '<div class="grading-legend-title"><i class="bi bi-rulers me-1"></i>GRADOS DE VALORACIÓN: 0 a 100 puntos (0: mínimo / 100: máximo)</div>';
@@ -465,7 +480,68 @@ function question_scale_options(int $max, bool $withEmpty = true, $selected = nu
     return $html;
 }
 
+/** Convierte una calificación a porcentaje sobre su escala máxima. */
+function score_percent($score, int $max): ?float
+{
+    if ($score === null || $score === '') {
+        return null;
+    }
+    return ((float) $score / max(1, $max)) * 100.0;
+}
+
+/**
+ * Campo de calificación para escalas 0-100: selector de grado de valoración
+ * junto a un campo numérico siempre visible; ambos se sincronizan (al elegir
+ * grado el número se limita a su rango y al escribir el número se marca el grado).
+ * Para escalas cortas conserva el selector clásico.
+ */
+function score_input_html(string $name, int $max, $selected, string $ariaLabel): string
+{
+    $max = max(1, $max);
+    if ($max === 100) {
+        $hasValue = ($selected !== null && $selected !== '' && is_numeric($selected));
+        $grades = score_grades();
+        $gradeKey = $hasValue ? grade_for_score($selected) : null;
+        $grade = ($gradeKey !== null && isset($grades[$gradeKey])) ? $grades[$gradeKey] : null;
+
+        $html = '<div class="score-grade-input" data-score-grade>';
+        $html .= '<select class="form-select form-select-sm js-grade" aria-label="' . e($ariaLabel) . ' · grado de valoración">';
+        $html .= '<option value="">— Seleccione grado —</option>';
+        foreach ($grades as $key => $item) {
+            $html .= '<option value="' . e($key) . '"'
+                . ' data-min="' . (int) $item['min'] . '" data-max="' . (int) $item['max'] . '"'
+                . ($gradeKey === $key ? ' selected' : '') . '>'
+                . e($item['label']) . ' (' . (int) $item['min'] . ' – ' . (int) $item['max'] . ')'
+                . '</option>';
+        }
+        $html .= '</select>';
+
+        $html .= '<input type="number" step="1" inputmode="numeric"'
+            . ' class="form-control form-control-sm js-score"'
+            . ' name="' . e($name) . '"'
+            . ' min="' . ($grade ? (int) $grade['min'] : 0) . '" max="' . ($grade ? (int) $grade['max'] : 100) . '"'
+            . ' value="' . e($hasValue ? (string) (int) $selected : '') . '"'
+            . ' placeholder="' . ($grade ? (int) $grade['min'] . ' – ' . (int) $grade['max'] : '0 – 100') . '"'
+            . ' aria-label="' . e($ariaLabel) . '">';
+        $html .= '</div>';
+        return $html;
+    }
+    if ($max > 10) {
+        $value = ($selected !== null && $selected !== '' && is_numeric($selected)) ? (string) (int) $selected : '';
+        return '<input type="number" min="0" max="' . $max . '" step="1" inputmode="numeric"'
+            . ' class="form-control form-control-sm js-score" name="' . e($name) . '"'
+            . ' value="' . e($value) . '" placeholder="0 – ' . $max . '"'
+            . ' aria-label="' . e($ariaLabel) . '">';
+    }
+    return '<select name="' . e($name) . '" class="form-select form-select-sm js-score" aria-label="' . e($ariaLabel) . '">'
+        . question_scale_options($max, true, $selected)
+        . '</select>';
+}
+
 require_once __DIR__ . '/evaluations.php';
 
 // Crea las tablas nuevas en instalaciones existentes sin necesidad de reinstalar.
 ensure_schema_extensions();
+
+// Migra cuestionarios antiguos (escala 1-5 con pesos) al modelo 1-100 sin pesos.
+migrate_scores_to_100();

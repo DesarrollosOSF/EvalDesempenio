@@ -52,6 +52,31 @@ if (is_post() && post_str('accion') === 'reabrir') {
     redirect('evaluar.php?id=' . $evaluationId);
 }
 
+// Acciones de mejora del evaluador: solo se editan cuando la evaluación está finalizada.
+$actionsEditable = $evaluation['estado'] === 'completado'
+    && $cycle
+    && $cycle['estado'] !== 'cerrado';
+
+if (is_post() && post_str('accion') === 'guardar_acciones') {
+    if (!$actionsEditable) {
+        flash('warning', 'Las acciones de mejora se registran cuando la evaluación está finalizada.');
+        redirect('evaluar.php?id=' . $evaluationId);
+    }
+    $actionRows = improvement_actions_from_post($_POST);
+    db()->beginTransaction();
+    try {
+        write_improvement_actions($evaluationId, 'jefe', $actionRows, (int) $me['id']);
+        db()->commit();
+        log_action('acciones_mejora_guardadas', 'Evaluación #' . $evaluationId);
+        flash('success', 'Acciones para mejorar el desempeño guardadas correctamente.');
+        redirect('evaluar.php?id=' . $evaluationId);
+    } catch (Throwable $e) {
+        db()->rollBack();
+        flash('danger', 'No se pudieron guardar las acciones de mejora. Inténtalo de nuevo.');
+        redirect('evaluar.php?id=' . $evaluationId);
+    }
+}
+
 $cycleId = (int) $evaluation['cycle_id'];
 $questions = questions_with_categories(true, $cycleId);
 $answers = answers_for_evaluation($evaluationId);
@@ -72,9 +97,7 @@ if (is_post() && post_str('accion') !== 'reabrir') {
     }
 
     $hasIndicatorsField = array_key_exists('indicadores_present', $_POST);
-    $hasActionsField = array_key_exists('mejoras_present', $_POST);
     $postedIndicators = $hasIndicatorsField ? indicators_from_post($_POST) : $indicatorRows;
-    $postedBossActions = $hasActionsField ? improvement_actions_from_post($_POST) : $bossActions;
 
     $postedApplica = is_array($_POST['aplica'] ?? null) ? $_POST['aplica'] : [];
     $postedScores = is_array($_POST['boss_score'] ?? null) ? $_POST['boss_score'] : [];
@@ -100,13 +123,15 @@ if (is_post() && post_str('accion') !== 'reabrir') {
         $aplica = isset($postedApplica[$qid]) ? 1 : 0;
         $rawScore = $postedScores[$qid] ?? '';
         $score = null;
+        $displayScore = null;
 
         if ($aplica === 1) {
             $applicableCount++;
             if ($rawScore !== '' && is_numeric($rawScore)) {
                 $scoreInt = (int) $rawScore;
-                if ($scoreInt < 1 || $scoreInt > $max) {
-                    $errors[] = 'Uno de los puntajes está fuera de la escala permitida.';
+                $displayScore = $scoreInt;
+                if ($scoreInt < 0 || $scoreInt > $max) {
+                    $errors[] = 'Uno de los puntajes está fuera de la escala permitida (0 a ' . $max . ').';
                 } else {
                     $score = $scoreInt;
                     $answered++;
@@ -118,7 +143,7 @@ if (is_post() && post_str('accion') !== 'reabrir') {
 
         $newAnswers[$qid] = array_merge($answer, [
             'aplica' => $aplica,
-            'boss_score' => $score,
+            'boss_score' => $score ?? $displayScore,
             'observacion' => $observation !== '' ? $observation : null,
         ]);
     }
@@ -158,9 +183,6 @@ if (is_post() && post_str('accion') !== 'reabrir') {
             if ($hasIndicatorsField) {
                 write_evaluation_indicators($evaluationId, $postedIndicators, (int) $me['id']);
             }
-            if ($hasActionsField) {
-                write_improvement_actions($evaluationId, 'jefe', $postedBossActions, (int) $me['id']);
-            }
 
             if ($action === 'finalizar') {
                 db_exec(
@@ -194,7 +216,6 @@ if (is_post() && post_str('accion') !== 'reabrir') {
     // Conservar valores enviados si hubo errores
     $answers = $newAnswers;
     $indicatorRows = $postedIndicators;
-    $bossActions = $postedBossActions;
 }
 
 $evaluation = evaluation_by_id($evaluationId) ?? $evaluation;
@@ -380,7 +401,7 @@ include __DIR__ . '/includes/layout/header.php';
                             </label>
                             <span class="self-score-display<?= $selfScore === null ? ' empty' : '' ?>">
                                 <i class="bi bi-person"></i>
-                                Auto: <?= $selfScore !== null ? (float) $selfScore . ' / ' . $max : 'sin respuesta' ?>
+                                Auto: <?= $selfScore !== null ? number_format((float) score_percent($selfScore, $max), 0) . '%' : 'sin respuesta' ?>
                             </span>
                             <?php if (!$aplica): ?>
                                 <span class="badge badge-soft bg-secondary js-na-badge">No aplica</span>
@@ -394,15 +415,13 @@ include __DIR__ . '/includes/layout/header.php';
                     </div>
                     <div class="question-inputs">
                         <?php if ($canEdit): ?>
-                            <select name="boss_score[<?= $qid ?>]" class="form-select form-select-sm js-score" aria-label="Calificación del jefe">
-                                <?= question_scale_options($max, true, $bossScore) ?>
-                            </select>
+                            <?= score_input_html('boss_score[' . $qid . ']', $max, $bossScore, 'Calificación del jefe') ?>
                             <textarea name="observacion[<?= $qid ?>]" rows="2" class="form-control form-control-sm js-observation"
                                       placeholder="Observación (opcional)"><?= e($a['observacion'] ?? '') ?></textarea>
                         <?php else: ?>
                             <div class="text-end">
-                                <span class="badge badge-soft bg-<?= score_color($bossScore !== null ? (float) $bossScore / $max * 100 : null) ?>" style="font-size:.9rem">
-                                    Jefe: <?= $bossScore !== null ? (float) $bossScore . ' / ' . $max : 'Sin calificar' ?>
+                                <span class="badge badge-soft bg-<?= score_color(score_percent($bossScore, $max)) ?>" style="font-size:.9rem">
+                                    Jefe: <?= $bossScore !== null ? number_format((float) score_percent($bossScore, $max), 0) . '%' : 'Sin calificar' ?>
                                 </span>
                             </div>
                         <?php endif; ?>
@@ -476,100 +495,6 @@ include __DIR__ . '/includes/layout/header.php';
     </div>
 </div>
 
-<div class="panel mb-3" id="acciones-mejora">
-    <div class="panel-head">
-        <div>
-            <h3><i class="bi bi-lightbulb"></i>ACCIONES PARA MEJORAR EL DESEMPEÑO</h3>
-            <p>Acciones y fechas de seguimiento o cumplimiento<?= $canEdit ? ' definidas por el evaluador.' : ' registradas en la evaluación.' ?></p>
-        </div>
-        <?php if ($canEdit): ?>
-            <button type="button" class="btn btn-sm btn-light" data-add-row="#bossActionRows" data-row-template="#bossActionTemplate">
-                <i class="bi bi-plus-lg me-1"></i>Agregar acción
-            </button>
-        <?php endif; ?>
-    </div>
-    <div class="panel-body">
-        <?php if ($selfActions): ?>
-            <div class="subtable-title">Acciones propuestas por el evaluado (<?= e($evaluation['evaluado_nombre']) ?>)</div>
-            <div class="table-wrap mb-3">
-                <table class="table table-app" style="min-width:560px">
-                    <thead>
-                        <tr>
-                            <th>Acción para mejorar el desempeño</th>
-                            <th style="width:220px">Fecha de seguimiento / cumplimiento</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <?php foreach ($selfActions as $selfAction): ?>
-                            <tr>
-                                <td class="fs-7"><?= nl2br(e($selfAction['accion'])) ?></td>
-                                <td class="fs-7 text-muted-2"><?= $selfAction['fecha_seguimiento'] ? fecha($selfAction['fecha_seguimiento']) : '—' ?></td>
-                            </tr>
-                        <?php endforeach; ?>
-                    </tbody>
-                </table>
-            </div>
-        <?php endif; ?>
-
-        <?php if ($canEdit): ?>
-            <input type="hidden" name="mejoras_present" value="1">
-            <div class="subtable-title"><?= $selfActions ? 'Acciones definidas por el evaluador' : 'Acciones para mejorar el desempeño' ?></div>
-            <div class="table-wrap">
-                <table class="table table-app dynamic-table is-compact" style="min-width:560px">
-                    <thead>
-                        <tr>
-                            <th>Acción para mejorar el desempeño</th>
-                            <th style="width:210px">Fecha de seguimiento / cumplimiento</th>
-                            <th class="row-actions"></th>
-                        </tr>
-                    </thead>
-                    <tbody id="bossActionRows">
-                        <?php
-                        $rows = $bossActions ?: [['accion' => '', 'fecha_seguimiento' => '']];
-                        foreach ($rows as $bossAction):
-                        ?>
-                            <tr>
-                                <td>
-                                    <textarea name="mejora_accion[]" rows="2" class="form-control form-control-sm" placeholder="Escribe la acción de mejora..."><?= e($bossAction['accion'] ?? '') ?></textarea>
-                                </td>
-                                <td>
-                                    <input type="date" name="mejora_fecha[]" class="form-control form-control-sm"
-                                           value="<?= e(!empty($bossAction['fecha_seguimiento']) ? substr((string) $bossAction['fecha_seguimiento'], 0, 10) : '') ?>">
-                                </td>
-                                <td class="row-actions">
-                                    <button type="button" class="btn btn-sm btn-light text-danger js-remove-row" title="Quitar fila"><i class="bi bi-x-lg"></i></button>
-                                </td>
-                            </tr>
-                        <?php endforeach; ?>
-                    </tbody>
-                </table>
-            </div>
-        <?php elseif ($bossActions): ?>
-            <div class="subtable-title">Acciones definidas por el evaluador</div>
-            <div class="table-wrap">
-                <table class="table table-app" style="min-width:560px">
-                    <thead>
-                        <tr>
-                            <th>Acción para mejorar el desempeño</th>
-                            <th style="width:220px">Fecha de seguimiento / cumplimiento</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <?php foreach ($bossActions as $bossAction): ?>
-                            <tr>
-                                <td class="fs-7"><?= nl2br(e($bossAction['accion'])) ?></td>
-                                <td class="fs-7 text-muted-2"><?= $bossAction['fecha_seguimiento'] ? fecha($bossAction['fecha_seguimiento']) : '—' ?></td>
-                            </tr>
-                        <?php endforeach; ?>
-                    </tbody>
-                </table>
-            </div>
-        <?php else: ?>
-            <div class="report-empty">Sin acciones registradas por el evaluador.</div>
-        <?php endif; ?>
-    </div>
-</div>
-
 <?php if ($canEdit): ?>
 <template id="indicatorRowTemplate">
     <tr>
@@ -577,19 +502,6 @@ include __DIR__ . '/includes/layout/header.php';
         <td><textarea name="ind_meta[]" rows="2" class="form-control form-control-sm" placeholder="Meta"></textarea></td>
         <td><textarea name="ind_evaluacion[]" rows="2" class="form-control form-control-sm" placeholder="Evaluación"></textarea></td>
         <td><textarea name="ind_observacion[]" rows="2" class="form-control form-control-sm" placeholder="Observación"></textarea></td>
-        <td class="row-actions">
-            <button type="button" class="btn btn-sm btn-light text-danger js-remove-row" title="Quitar fila"><i class="bi bi-x-lg"></i></button>
-        </td>
-    </tr>
-</template>
-<template id="bossActionTemplate">
-    <tr>
-        <td>
-            <textarea name="mejora_accion[]" rows="2" class="form-control form-control-sm" placeholder="Escribe la acción de mejora..."></textarea>
-        </td>
-        <td>
-            <input type="date" name="mejora_fecha[]" class="form-control form-control-sm" value="">
-        </td>
         <td class="row-actions">
             <button type="button" class="btn btn-sm btn-light text-danger js-remove-row" title="Quitar fila"><i class="bi bi-x-lg"></i></button>
         </td>
@@ -627,6 +539,138 @@ include __DIR__ . '/includes/layout/header.php';
 
 <?php if ($canEdit): ?>
 </form>
+<?php endif; ?>
+
+<?php if (!$canEdit): ?>
+<div class="panel mt-3" id="acciones-mejora">
+    <div class="panel-head">
+        <div>
+            <h3><i class="bi bi-lightbulb"></i>ACCIONES PARA MEJORAR EL DESEMPEÑO</h3>
+            <p>Acciones y fechas de seguimiento o cumplimiento registradas en la evaluación.</p>
+        </div>
+        <?php if ($actionsEditable): ?>
+            <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#bossActionsModal">
+                <i class="bi bi-plus-lg me-1"></i><?= $bossActions ? 'Editar acciones' : 'Agregar acciones' ?>
+            </button>
+        <?php endif; ?>
+    </div>
+    <div class="panel-body">
+        <?php if ($selfActions): ?>
+            <div class="subtable-title">Acciones propuestas por el evaluado (<?= e($evaluation['evaluado_nombre']) ?>)</div>
+            <div class="table-wrap mb-3">
+                <table class="table table-app" style="min-width:560px">
+                    <thead>
+                        <tr>
+                            <th>Acción para mejorar el desempeño</th>
+                            <th style="width:220px">Fecha de seguimiento / cumplimiento</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php foreach ($selfActions as $selfAction): ?>
+                            <tr>
+                                <td class="fs-7"><?= nl2br(e($selfAction['accion'])) ?></td>
+                                <td class="fs-7 text-muted-2"><?= $selfAction['fecha_seguimiento'] ? fecha($selfAction['fecha_seguimiento']) : '—' ?></td>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        <?php endif; ?>
+
+        <?php if ($bossActions): ?>
+            <div class="subtable-title">Acciones definidas por el evaluador</div>
+            <div class="table-wrap">
+                <table class="table table-app" style="min-width:560px">
+                    <thead>
+                        <tr>
+                            <th>Acción para mejorar el desempeño</th>
+                            <th style="width:220px">Fecha de seguimiento / cumplimiento</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php foreach ($bossActions as $bossAction): ?>
+                            <tr>
+                                <td class="fs-7"><?= nl2br(e($bossAction['accion'])) ?></td>
+                                <td class="fs-7 text-muted-2"><?= $bossAction['fecha_seguimiento'] ? fecha($bossAction['fecha_seguimiento']) : '—' ?></td>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        <?php elseif (!$selfActions): ?>
+            <div class="report-empty">Sin acciones registradas por el evaluador.</div>
+        <?php endif; ?>
+    </div>
+</div>
+<?php endif; ?>
+
+<?php if ($actionsEditable): ?>
+<div class="modal fade" id="bossActionsModal" tabindex="-1" aria-labelledby="bossActionsModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <form method="post" class="modal-content" id="bossActionsForm">
+            <?= csrf_field() ?>
+            <input type="hidden" name="id" value="<?= (int) $evaluation['id'] ?>">
+            <input type="hidden" name="accion" value="guardar_acciones">
+            <div class="modal-header">
+                <h5 class="modal-title" id="bossActionsModalLabel">ACCIONES PARA MEJORAR EL DESEMPEÑO</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted-2">Escribe una o varias acciones definidas por el evaluador y la fecha de seguimiento o cumplimiento de cada una.</p>
+                <div class="table-wrap">
+                    <table class="table table-app dynamic-table is-compact" style="min-width:560px">
+                        <thead>
+                            <tr>
+                                <th>Acción para mejorar el desempeño</th>
+                                <th style="width:210px">Fecha de seguimiento / cumplimiento</th>
+                                <th class="row-actions"></th>
+                            </tr>
+                        </thead>
+                        <tbody id="bossActionRows">
+                            <?php
+                            $rows = $bossActions ?: [['accion' => '', 'fecha_seguimiento' => '']];
+                            foreach ($rows as $bossAction):
+                            ?>
+                                <tr>
+                                    <td>
+                                        <textarea name="mejora_accion[]" rows="2" class="form-control form-control-sm" placeholder="Escribe la acción de mejora..."><?= e($bossAction['accion'] ?? '') ?></textarea>
+                                    </td>
+                                    <td>
+                                        <input type="date" name="mejora_fecha[]" class="form-control form-control-sm"
+                                               value="<?= e(!empty($bossAction['fecha_seguimiento']) ? substr((string) $bossAction['fecha_seguimiento'], 0, 10) : '') ?>">
+                                    </td>
+                                    <td class="row-actions">
+                                        <button type="button" class="btn btn-sm btn-light text-danger js-remove-row" title="Quitar fila"><i class="bi bi-x-lg"></i></button>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+                <button type="button" class="btn btn-sm btn-light" data-add-row="#bossActionRows" data-row-template="#bossActionTemplate">
+                    <i class="bi bi-plus-lg me-1"></i>Agregar acción
+                </button>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="btn btn-primary"><i class="bi bi-save me-1"></i>Guardar acciones</button>
+            </div>
+        </form>
+    </div>
+</div>
+<template id="bossActionTemplate">
+    <tr>
+        <td>
+            <textarea name="mejora_accion[]" rows="2" class="form-control form-control-sm" placeholder="Escribe la acción de mejora..."></textarea>
+        </td>
+        <td>
+            <input type="date" name="mejora_fecha[]" class="form-control form-control-sm" value="">
+        </td>
+        <td class="row-actions">
+            <button type="button" class="btn btn-sm btn-light text-danger js-remove-row" title="Quitar fila"><i class="bi bi-x-lg"></i></button>
+        </td>
+    </tr>
+</template>
 <?php endif; ?>
 
 <?php

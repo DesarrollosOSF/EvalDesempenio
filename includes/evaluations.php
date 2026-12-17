@@ -269,8 +269,8 @@ function clone_cycle_questionnaire(int $sourceCycleId, int $targetCycleId): arra
                     $newCatId,
                     $q['texto'],
                     $q['ayuda'],
-                    $q['peso'],
-                    (int) $q['escala_max'],
+                    1.00,
+                    100,
                     (int) $q['orden'],
                     (int) $q['activo'],
                 ]);
@@ -635,6 +635,50 @@ function ensure_schema_extensions(): void
     }
 }
 
+/**
+ * Migra el cuestionario al modelo de calificación 1-100 sin pesos.
+ * Convierte las calificaciones históricas de forma proporcional y es idempotente.
+ */
+function migrate_scores_to_100(): void
+{
+    static $done = false;
+    if ($done) {
+        return;
+    }
+    $done = true;
+
+    try {
+        $precision = (int) db()->query(
+            "SELECT COALESCE(MAX(NUMERIC_PRECISION), 0) FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'answers'
+               AND COLUMN_NAME IN ('self_score', 'boss_score')"
+        )->fetchColumn();
+        if ($precision > 0 && $precision < 5) {
+            db()->exec("ALTER TABLE answers MODIFY self_score DECIMAL(5,2) NULL, MODIFY boss_score DECIMAL(5,2) NULL");
+        }
+
+        $pending = (int) db()->query("SELECT COUNT(*) FROM questions WHERE escala_max <> 100 OR peso <> 1.00")->fetchColumn();
+        if ($pending === 0) {
+            return;
+        }
+
+        db()->beginTransaction();
+        db()->exec(
+            "UPDATE answers a
+             JOIN questions q ON q.id = a.question_id
+             SET a.self_score = CASE WHEN a.self_score IS NULL THEN NULL ELSE ROUND(a.self_score / q.escala_max * 100) END,
+                 a.boss_score = CASE WHEN a.boss_score IS NULL THEN NULL ELSE ROUND(a.boss_score / q.escala_max * 100) END
+             WHERE q.escala_max > 0 AND q.escala_max <> 100"
+        );
+        db()->exec("UPDATE questions SET escala_max = 100, peso = 1.00 WHERE escala_max <> 100 OR peso <> 1.00");
+        db()->commit();
+    } catch (Throwable $e) {
+        if (db()->inTransaction()) {
+            db()->rollBack();
+        }
+    }
+}
+
 function improvement_actions_for_evaluation(int $evaluationId, ?string $origen = null): array
 {
     if ($origen !== null) {
@@ -787,7 +831,6 @@ function compute_scores(array $answers, array $questions, array $categories): ar
     ];
 
     $selfSum = $bossSum = 0.0;
-    $selfWeight = $bossWeight = 0.0;
 
     $catAgg = [];
     foreach ($categories as $catId => $cat) {
@@ -795,8 +838,8 @@ function compute_scores(array $answers, array $questions, array $categories): ar
             'id' => $catId,
             'nombre' => $cat['nombre'],
             'orden' => (int) $cat['orden'],
-            'self_sum' => 0.0, 'self_w' => 0.0,
-            'boss_sum' => 0.0, 'boss_w' => 0.0,
+            'self_sum' => 0.0,
+            'boss_sum' => 0.0,
             'applicable' => 0,
             'self_answered' => 0,
             'boss_answered' => 0,
@@ -816,7 +859,6 @@ function compute_scores(array $answers, array $questions, array $categories): ar
 
         $question = $questions[$qid];
         $max = max(1, (int) $question['escala_max']);
-        $weight = max(0.01, (float) $question['peso']);
         $catId = (int) $question['category_id'];
 
         $result['applicable']++;
@@ -828,12 +870,10 @@ function compute_scores(array $answers, array $questions, array $categories): ar
         $selfScore = $answer['self_score'];
         if ($selfScore !== null && $selfScore !== '') {
             $pct = ((float) $selfScore / $max) * 100.0;
-            $selfSum += $pct * $weight;
-            $selfWeight += $weight;
+            $selfSum += $pct;
             $result['self_answered']++;
             if (isset($catAgg[$catId])) {
-                $catAgg[$catId]['self_sum'] += $pct * $weight;
-                $catAgg[$catId]['self_w'] += $weight;
+                $catAgg[$catId]['self_sum'] += $pct;
                 $catAgg[$catId]['self_answered']++;
             }
         }
@@ -841,19 +881,18 @@ function compute_scores(array $answers, array $questions, array $categories): ar
         $bossScore = $answer['boss_score'];
         if ($bossScore !== null && $bossScore !== '') {
             $pct = ((float) $bossScore / $max) * 100.0;
-            $bossSum += $pct * $weight;
-            $bossWeight += $weight;
+            $bossSum += $pct;
             $result['boss_answered']++;
             if (isset($catAgg[$catId])) {
-                $catAgg[$catId]['boss_sum'] += $pct * $weight;
-                $catAgg[$catId]['boss_w'] += $weight;
+                $catAgg[$catId]['boss_sum'] += $pct;
                 $catAgg[$catId]['boss_answered']++;
             }
         }
     }
 
-    $result['self'] = $selfWeight > 0 ? round($selfSum / $selfWeight, 1) : null;
-    $result['boss'] = $bossWeight > 0 ? round($bossSum / $bossWeight, 1) : null;
+    // Promedio simple de los porcentajes: todas las preguntas valen igual.
+    $result['self'] = $result['self_answered'] > 0 ? round($selfSum / $result['self_answered'], 1) : null;
+    $result['boss'] = $result['boss_answered'] > 0 ? round($bossSum / $result['boss_answered'], 1) : null;
 
     // El resultado final es únicamente la calificación del jefe/evaluador.
     $result['final'] = $result['boss'];
@@ -862,8 +901,8 @@ function compute_scores(array $answers, array $questions, array $categories): ar
 
     usort($catAgg, fn ($a, $b) => $a['orden'] <=> $b['orden']);
     foreach ($catAgg as $cat) {
-        $self = $cat['self_w'] > 0 ? round($cat['self_sum'] / $cat['self_w'], 1) : null;
-        $boss = $cat['boss_w'] > 0 ? round($cat['boss_sum'] / $cat['boss_w'], 1) : null;
+        $self = $cat['self_answered'] > 0 ? round($cat['self_sum'] / $cat['self_answered'], 1) : null;
+        $boss = $cat['boss_answered'] > 0 ? round($cat['boss_sum'] / $cat['boss_answered'], 1) : null;
         $final = $boss;
         $result['categories'][] = [
             'id' => $cat['id'],

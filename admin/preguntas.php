@@ -33,8 +33,6 @@ $form = [
     'category_id' => (string) ($editing['category_id'] ?? ($_GET['categoria'] ?? ($categories[0]['id'] ?? ''))),
     'texto' => $editing['texto'] ?? '',
     'ayuda' => $editing['ayuda'] ?? '',
-    'peso' => (string) ($editing['peso'] ?? '1.00'),
-    'escala_max' => (string) ($editing['escala_max'] ?? '5'),
     'orden' => (string) ($editing['orden'] ?? '1'),
     'activo' => (string) ($editing['activo'] ?? '1'),
 ];
@@ -60,15 +58,9 @@ if (is_post() && post_str('accion') === 'guardar') {
         $errors[] = 'Selecciona una categoría válida.';
     }
 
-    $peso = (float) str_replace(',', '.', $form['peso']);
-    if ($peso <= 0 || $peso > 100) {
-        $errors[] = 'El peso debe ser mayor que 0 y menor o igual a 100.';
-    }
-
-    $escala = int_val($form['escala_max'], 5);
-    if ($escala < 2 || $escala > 10) {
-        $errors[] = 'La escala debe estar entre 2 y 10.';
-    }
+    // Todas las preguntas se califican de 1 a 100 y pesan lo mismo en el promedio.
+    $peso = 1.00;
+    $escala = 100;
 
     if (!$errors) {
         $orden = int_val($form['orden']);
@@ -272,17 +264,11 @@ include __DIR__ . '/../includes/layout/header.php';
                         <textarea class="form-control" id="texto" name="texto" rows="2" required placeholder="Ej. Cumple con los estándares de calidad establecidos."><?= e($form['texto']) ?></textarea>
                     </div>
                     <div class="col-md-3">
-                        <label class="form-label" for="peso">Peso</label>
-                        <input type="number" step="0.01" min="0.01" max="100" class="form-control" id="peso" name="peso" value="<?= e($form['peso']) ?>">
-                        <div class="form-text">Importancia relativa. Por defecto 1.</div>
-                    </div>
-                    <div class="col-md-3">
-                        <label class="form-label" for="escala_max">Escala máxima</label>
-                        <select class="form-select" id="escala_max" name="escala_max">
-                            <?php foreach ([3, 4, 5, 6, 10] as $scale): ?>
-                                <option value="<?= $scale ?>"<?= selected($form['escala_max'], $scale) ?>><?= $scale ?> puntos</option>
-                            <?php endforeach; ?>
-                        </select>
+                        <label class="form-label">Calificación</label>
+                        <div class="form-control bg-light d-flex align-items-center" style="min-height:38px">
+                            <span class="badge badge-soft bg-primary">1 a 100 puntos</span>
+                        </div>
+                        <div class="form-text">Todas las preguntas valen igual.</div>
                     </div>
                     <div class="col-md-2">
                         <label class="form-label" for="orden">Orden</label>
@@ -379,7 +365,7 @@ include __DIR__ . '/../includes/layout/header.php';
                         <tr>
                             <th style="width:42%">Pregunta</th>
                             <th>Categoría / Ciclo</th>
-                            <th>Peso / Escala</th>
+                            <th>Calificación</th>
                             <th>Áreas</th>
                             <th>Respuestas</th>
                             <th>Estado</th>
@@ -406,8 +392,7 @@ include __DIR__ . '/../includes/layout/header.php';
                                     <div class="person-sub"><?= e($q['ciclo_nombre'] ?: 'Sin ciclo') ?></div>
                                 </td>
                                 <td class="fs-7 text-muted-2">
-                                    <span class="badge badge-soft bg-secondary">Peso <?= number_format((float) $q['peso'], 2) ?></span>
-                                    <span class="badge badge-soft bg-secondary">0–<?= (int) $q['escala_max'] ?></span>
+                                    <span class="badge badge-soft bg-secondary">1–100</span>
                                 </td>
                                 <td class="fs-8">
                                     <?php if (!$qAreas): ?>

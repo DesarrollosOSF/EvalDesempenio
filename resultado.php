@@ -352,14 +352,14 @@ include __DIR__ . '/includes/layout/header.php';
                                     </td>
                                     <td>
                                         <?php if ($aplica && $a['self_score'] !== null): ?>
-                                            <span class="badge badge-soft bg-<?= score_color((float) $a['self_score'] / $max * 100) ?>"><?= (float) $a['self_score'] ?>/<?= $max ?></span>
+                                            <span class="badge badge-soft bg-<?= score_color(score_percent($a['self_score'], $max)) ?>"><?= number_format((float) score_percent($a['self_score'], $max), 1) ?>%</span>
                                         <?php else: ?>
                                             <span class="text-muted fs-8">—</span>
                                         <?php endif; ?>
                                     </td>
                                     <td>
                                         <?php if ($aplica && $a['boss_score'] !== null): ?>
-                                            <span class="badge badge-soft bg-<?= score_color((float) $a['boss_score'] / $max * 100) ?>"><?= (float) $a['boss_score'] ?>/<?= $max ?></span>
+                                            <span class="badge badge-soft bg-<?= score_color(score_percent($a['boss_score'], $max)) ?>"><?= number_format((float) score_percent($a['boss_score'], $max), 1) ?>%</span>
                                         <?php else: ?>
                                             <span class="text-muted fs-8">—</span>
                                         <?php endif; ?>
